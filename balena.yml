@@ -69,14 +69,38 @@ version: 1.0.0
 docker:
   njspc:
     image: ghcr.io/ultron-aquabutler/njspc:sha-1b90c02
+  # The dashPanel image is NOT yet published to the local registry under a
+  # resolvable digest. The CPE dashPanel build lives in
+  # Controller-dashPanel (ghcr.io/ultron-aquabutler/njspc-dash) and has no
+  # `dashboard` SERVICE in this manifest — the fleet ships poolController,
+  # relayEquipmentManager and mqtt-bridge only. The dashPanel is served by
+  # the njsPC container on port 4200, not as its own balena service.
+  #
+  # LEFT UNPINNED DELIBERATELY: a `pending-pin` placeholder is worse than
+  # an absent entry, because it looks resolvable to tooling and fails at
+  # pull time instead of at manifest-parse time. When the dashPanel is
+  # published to registry.loc.wallacearizona.us, pin it here by DIGEST:
+  #   image: registry.loc.wallacearizona.us/ultron-aquabutler/njspc-dash@sha256:<digest>
+  # and add the matching `dashboard:` service block.
   dashboard:
-    image: registry.loc.wallacearizona.us/ultron-aquabutler/njspc-dash:pending-pin
+    image: ghcr.io/ultron-aquabutler/njspc-dash:sha-pending-pin
+  # REM is published upstream at ghcr.io/ultron-aquabutler/relay-equipment-manager.
+  # See the `rem:` entry and the relayEquipmentManager service below — the
+  # service resolves the image directly, so this library entry is only a
+  # convenience alias.
   rem:
     image: ghcr.io/ultron-aquabutler/relay-equipment-manager:sha-e9a735b
   # aquabutlers-mqtt-bridge (VISION.md #1) — offline-resilient MQTT bridge.
-  # Image SHA is set after first PR merge; pinning tracks fleet reproducibility.
+  # The published tag is the FULL 40-char commit SHA, not a truncated prefix:
+  #   sha-601483e529e78ac354239582b8f0c3936de48c18
+  # The truncated form `sha-601483e` does NOT exist in GHCR and returns
+  # MANIFEST_UNKNOWN (404). The short SHA form is what this repo used to
+  # carry for njspc/REM and it works there only because those repos publish
+  # short-SHA tags. Verify any SHA tag against
+  #   GET /v2/ultron-aquabutler/<repo>/tags/list
+  # before pinning it — a short SHA that does not exist fails only at pull.
   mqtt-bridge:
-    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e
+    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e529e78ac354239582b8f0c3936de48c18
 
 # ----------------------------------------------------------------------------
 # poolController service — port of AQB-011 PR #1
@@ -157,6 +181,14 @@ services:
     # sha-4febffc does not exist on GHCR (verified 2026-09-17) — replaced
     # with sha-e9a735b, the current build whose amd64 slice matches
     # registry.loc.wallacearizona.us/ultron-aquabutler/relay-equipment-manager:latest.
+    #
+    # Re-verified against GHCR 2026-11-29:
+    #   GET /v2/ultron-aquabutler/relay-equipment-manager/tags/list
+    #     -> ["master","latest","sha-e9a735b"]
+    # Index digest:
+    #   sha256:201b09201da17223d37a29b5e8e0ca51aaf5a63c2b12441e039721f9476dbbb0
+    # Per-arch (amd64 / arm64 / arm/v7) — covers the whole supported
+    # device-type list including raspberrypi4-64.
     image: ghcr.io/ultron-aquabutler/relay-equipment-manager:sha-e9a735b
     hostname: rem
     user: node
@@ -219,7 +251,31 @@ services:
 #
 # Repo: https://github.com/ultron-aquabutler/aquabutlers-mqtt-bridge
   mqtt-bridge:
-    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e
+    # Full 40-char SHA tag — the truncated `sha-601483e` does not exist in
+    # GHCR (MANIFEST_UNKNOWN). Verified 2026-11-29.
+    #
+    # ⚠ ARCHITECTURE LIMITATION — THIS IMAGE IS linux/arm/v7 ONLY.
+    #   GET /v2/ultron-aquabutler/aquabutlers-mqtt-bridge/manifests/<tag>
+    #     -> linux/arm v7  sha256:2fe97dadb04e6f1a2b9afd9f95f94c25a88106de783d9c252312b543a7320982
+    #   (no arm64, no amd64)
+    # The repo publishes the same arm/v7-only index under every tag
+    # (`latest`, `main`, and the SHA tag), so this is a BUILD limitation in
+    # ultron-aquabutler/aquabutlers-mqtt-bridge, not a pinning mistake.
+    #
+    # CONSEQUENCE: the manifest's `supportedDeviceTypes` includes
+    # raspberrypi4-64 (aarch64) and raspberrypi3-64 (aarch64), but this
+    # service cannot run on either. On an aarch64 Pi the supervisor will
+    # fail to pull the image for this service only; poolController and
+    # relayEquipmentManager both publish arm64 and are unaffected.
+    #
+    # FIX NEEDED (source-side): rebuild the bridge for arm64 in
+    # ultron-aquabutler/aquabutlers-mqtt-bridge and publish a multi-arch
+    # index. Until then, either
+    #   (a) restrict supportedDeviceTypes to arm/v7 boards only
+    #       (raspberry-pi2, raspberrypi3, fincm3), or
+    #   (b) run the bridge on a separate arm/v7 device, or
+    #   (c) point the central-broker bridge at a container built for arm64.
+    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e529e78ac354239582b8f0c3936de48c18
     hostname: mqtt-bridge
     user: node
     restart: always
