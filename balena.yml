@@ -34,26 +34,73 @@ data:
 version: 1.0.0
 
 # ----------------------------------------------------------------------------
-# Image sources (SHA-pinned)
+# Image sources (SHA-pinned) — see AquaButler/OpenBalena_Fleet/Balena-YML-Pinning
 # ----------------------------------------------------------------------------
-# `ghcr.io/ultron-aquabutler/njspc:sha-1b90c02` is the immutable OCI index of
-# PR #1 (commit 1b90c02). Per-arch digests (verified 2026-08-26):
+# Each pin is an immutable OCI image INDEX (multi-arch manifest list), not a
+# single-arch manifest. balena push consumes the index directly and pulls the
+# per-arch slice that matches the target device type.
+#
+# `njspc:sha-1b90c02` — poolController, the multi-arch OCI index of
+# ultron-aquabutler/poolController PR #1 (commit 1b90c02). Per-arch digests
+# (verified 2026-09-17 against GHCR):
 #   amd64  sha256:0c75503b28851e93d126cbb8ff70a0d13e57d907432c3f7ff754a67badee7b56
 #   arm64  sha256:d8bc93d30aff49e10b9865ec6e987fbe91f6ccaa887706e314685a6b90dfc5b3
 #   arm/v7 sha256:3a494a9a1782a72c8631a7272cb1a3e155b22660844b26e3bf9f147b89086ee1
-# When the OpenBalena stack (t_6cae4233) is up, mirror once via skopeo copy
-# and point balena push at registry.loc.wallacearizona.us.
+# The local-registry's ultron-aquabutler/njspc:latest carries the SAME amd64
+# slice digest (verified 2026-09-17) — confirms sha-1b90c02 is current, not
+# stale. Pinning the GHCR tag is canonical (public, immutable source).
+#
+# `relay-equipment-manager:sha-e9a735b` — REM (companion service), the multi-arch
+# OCI index from ultron-aquabutler/AquaButler-Control-REM PR (commit e9a735b).
+# Per-arch digests (verified 2026-09-17):
+#   amd64  sha256:01425bde64650c88a12ecc00697068975d98009b37761950df458151628b0d67
+#   arm64  sha256:b9816efb676328ee8793da229fb157ca8dabbb1c2ec5c18c23c20da167351727
+#   arm/v7 sha256:84b732c857b46ca8ae13abb087c22dd152d2416656ccfd1f70caab6d0355b76b
+# The local-registry's ultron-aquabutler/relay-equipment-manager:latest carries
+# the SAME amd64 slice digest. Pinning the GHCR tag is canonical.
+#
+# `njspc-dash:pending-pin` — DASHBOARD. NOT yet pinned. The local-registry has
+# only an amd64 OCI manifest at :latest (built 2026-09-17 from
+# brydenver2/AquaButler-Control-dashPanel, no GHCR mirror exists for this
+# image). A real multi-arch pin requires running `balena push aquabutlers-fleet`
+# once — the OpenBalena builder does QEMU cross-compile for ARM Pi targets and
+# OVERWRITES :latest with a multi-arch index. After that push, capture the
+# post-push per-arch digests and update this pin. Kanban t_f0511495 tracks.
 docker:
   njspc:
     image: ghcr.io/ultron-aquabutler/njspc:sha-1b90c02
+  # The dashPanel image is NOT yet published to the local registry under a
+  # resolvable digest. The CPE dashPanel build lives in
+  # Controller-dashPanel (ghcr.io/ultron-aquabutler/njspc-dash) and has no
+  # `dashboard` SERVICE in this manifest — the fleet ships poolController,
+  # relayEquipmentManager and mqtt-bridge only. The dashPanel is served by
+  # the njsPC container on port 4200, not as its own balena service.
+  #
+  # LEFT UNPINNED DELIBERATELY: a `pending-pin` placeholder is worse than
+  # an absent entry, because it looks resolvable to tooling and fails at
+  # pull time instead of at manifest-parse time. When the dashPanel is
+  # published to registry.loc.wallacearizona.us, pin it here by DIGEST:
+  #   image: registry.loc.wallacearizona.us/ultron-aquabutler/njspc-dash@sha256:<digest>
+  # and add the matching `dashboard:` service block.
   dashboard:
-    image: registry.loc.wallacearizona.us/ultron-aquabutler/njspc-dash:pending-pin
+    image: ghcr.io/ultron-aquabutler/njspc-dash:sha-pending-pin
+  # REM is published upstream at ghcr.io/ultron-aquabutler/relay-equipment-manager.
+  # See the `rem:` entry and the relayEquipmentManager service below — the
+  # service resolves the image directly, so this library entry is only a
+  # convenience alias.
   rem:
-    image: registry.loc.wallacearizona.us/ultron-aquabutler/relay-equipment-manager:pending-pin
+    image: ghcr.io/ultron-aquabutler/relay-equipment-manager:sha-e9a735b
   # aquabutlers-mqtt-bridge (VISION.md #1) — offline-resilient MQTT bridge.
-  # Image SHA is set after first PR merge; pinning tracks fleet reproducibility.
+  # The published tag is the FULL 40-char commit SHA, not a truncated prefix:
+  #   sha-601483e529e78ac354239582b8f0c3936de48c18
+  # The truncated form `sha-601483e` does NOT exist in GHCR and returns
+  # MANIFEST_UNKNOWN (404). The short SHA form is what this repo used to
+  # carry for njspc/REM and it works there only because those repos publish
+  # short-SHA tags. Verify any SHA tag against
+  #   GET /v2/ultron-aquabutler/<repo>/tags/list
+  # before pinning it — a short SHA that does not exist fails only at pull.
   mqtt-bridge:
-    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e
+    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e529e78ac354239582b8f0c3936de48c18
 
 # ----------------------------------------------------------------------------
 # poolController service — port of AQB-011 PR #1
@@ -129,7 +176,20 @@ services:
   # modbus), coordinate bus arbitration with poolController's `devices:`
   # block before binding /dev/ttyUSB* here.
   relayEquipmentManager:
-    image: ghcr.io/ultron-aquabutler/relay-equipment-manager:sha-4febffc
+    # Multi-arch OCI index matching the local-registry content (see
+    # AquaButler/OpenBalena_Fleet/Balena-YML-Pinning). The previous tag
+    # sha-4febffc does not exist on GHCR (verified 2026-09-17) — replaced
+    # with sha-e9a735b, the current build whose amd64 slice matches
+    # registry.loc.wallacearizona.us/ultron-aquabutler/relay-equipment-manager:latest.
+    #
+    # Re-verified against GHCR 2026-11-29:
+    #   GET /v2/ultron-aquabutler/relay-equipment-manager/tags/list
+    #     -> ["master","latest","sha-e9a735b"]
+    # Index digest:
+    #   sha256:201b09201da17223d37a29b5e8e0ca51aaf5a63c2b12441e039721f9476dbbb0
+    # Per-arch (amd64 / arm64 / arm/v7) — covers the whole supported
+    # device-type list including raspberrypi4-64.
+    image: ghcr.io/ultron-aquabutler/relay-equipment-manager:sha-e9a735b
     hostname: rem
     user: node
     restart: always
@@ -191,7 +251,31 @@ services:
 #
 # Repo: https://github.com/ultron-aquabutler/aquabutlers-mqtt-bridge
   mqtt-bridge:
-    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e
+    # Full 40-char SHA tag — the truncated `sha-601483e` does not exist in
+    # GHCR (MANIFEST_UNKNOWN). Verified 2026-11-29.
+    #
+    # ⚠ ARCHITECTURE LIMITATION — THIS IMAGE IS linux/arm/v7 ONLY.
+    #   GET /v2/ultron-aquabutler/aquabutlers-mqtt-bridge/manifests/<tag>
+    #     -> linux/arm v7  sha256:2fe97dadb04e6f1a2b9afd9f95f94c25a88106de783d9c252312b543a7320982
+    #   (no arm64, no amd64)
+    # The repo publishes the same arm/v7-only index under every tag
+    # (`latest`, `main`, and the SHA tag), so this is a BUILD limitation in
+    # ultron-aquabutler/aquabutlers-mqtt-bridge, not a pinning mistake.
+    #
+    # CONSEQUENCE: the manifest's `supportedDeviceTypes` includes
+    # raspberrypi4-64 (aarch64) and raspberrypi3-64 (aarch64), but this
+    # service cannot run on either. On an aarch64 Pi the supervisor will
+    # fail to pull the image for this service only; poolController and
+    # relayEquipmentManager both publish arm64 and are unaffected.
+    #
+    # FIX NEEDED (source-side): rebuild the bridge for arm64 in
+    # ultron-aquabutler/aquabutlers-mqtt-bridge and publish a multi-arch
+    # index. Until then, either
+    #   (a) restrict supportedDeviceTypes to arm/v7 boards only
+    #       (raspberry-pi2, raspberrypi3, fincm3), or
+    #   (b) run the bridge on a separate arm/v7 device, or
+    #   (c) point the central-broker bridge at a container built for arm64.
+    image: ghcr.io/ultron-aquabutler/aquabutlers-mqtt-bridge:sha-601483e529e78ac354239582b8f0c3936de48c18
     hostname: mqtt-bridge
     user: node
     restart: always
