@@ -59,13 +59,31 @@ version: 1.0.0
 # The local-registry's ultron-aquabutler/relay-equipment-manager:latest carries
 # the SAME amd64 slice digest. Pinning the GHCR tag is canonical.
 #
-# `njspc-dash:pending-pin` — DASHBOARD. NOT yet pinned. The local-registry has
-# only an amd64 OCI manifest at :latest (built 2026-09-17 from
-# brydenver2/AquaButler-Control-dashPanel, no GHCR mirror exists for this
-# image). A real multi-arch pin requires running `balena push aquabutlers-fleet`
-# once — the OpenBalena builder does QEMU cross-compile for ARM Pi targets and
-# OVERWRITES :latest with a multi-arch index. After that push, capture the
-# post-push per-arch digests and update this pin. Kanban t_f0511495 tracks.
+# `njspc-dash` — DASHBOARD, pinned to the published multi-arch OCI index digest.
+# Verified 2026-12-20 against GHCR (the registry `docker-content-digest` header and
+# the sha256 of the raw index bytes agree):
+#   index digest
+#     sha256:0d8d341f65a8e60610bc0085c5e333595d357a9e6c4e818dc6dda465f2c990e7
+#   per-arch slices
+#     amd64  sha256:d3d21f305702526eff842461eeebbe67f47e6305b567bcfefb2550246988a008
+#     arm64  sha256:6961c3582fe6a9348348d0246891548cac7c22db1c1847b117e56574722de749
+#
+# Replaces the `sha-pending-pin` placeholder, which was never a real tag and made
+# `balena push` fail at image resolution ("manifest unknown").
+#
+# ⚠ ARCHITECTURE GAP — arm/v7 IS NOT PUBLISHED FOR THIS IMAGE.
+# This index carries amd64 + arm64 only. `:latest`, `:master` and `:sha-8399898` are
+# byte-identical indexes (same amd64 + arm64 slices), so there is no arm/v7 variant
+# to point at today.
+# The fleet's `supportedDeviceTypes` includes `raspberrypi3`, which is arm/v7
+# (32-bit) — a device of that type CANNOT pull this image. The sibling images
+# publish a linux/arm slice; this one does not:
+#   njspc:sha-1b90c02                    amd64 + arm64 + arm/v7
+#   relay-equipment-manager:sha-e9a735b  amd64 + arm64 + arm/v7
+#   aquabutlers-mqtt-bridge:sha-6014...  arm/v7 only (documented limitation)
+# Closing the gap needs a multi-arch publish of the dashPanel CPE image (the
+# OpenBalena builder QEMU cross-compiles for ARM Pi targets); this pin must then be
+# re-captured. Tracked as kanban t_29ccacbe on the aquabutler board.
 docker:
   njspc:
     image: ghcr.io/ultron-aquabutler/njspc:sha-1b90c02
@@ -83,7 +101,7 @@ docker:
   #   image: registry.loc.wallacearizona.us/ultron-aquabutler/njspc-dash@sha256:<digest>
   # and add the matching `dashboard:` service block.
   dashboard:
-    image: ghcr.io/ultron-aquabutler/njspc-dash:sha-pending-pin
+    image: ghcr.io/ultron-aquabutler/njspc-dash@sha256:0d8d341f65a8e60610bc0085c5e333595d357a9e6c4e818dc6dda465f2c990e7
   # REM is published upstream at ghcr.io/ultron-aquabutler/relay-equipment-manager.
   # See the `rem:` entry and the relayEquipmentManager service below — the
   # service resolves the image directly, so this library entry is only a
